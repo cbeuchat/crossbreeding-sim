@@ -1,0 +1,389 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Dog Crossbreeding Simulation</title>
+  <style>
+    body {
+      font-family: system-ui, -apple-system, BlinkMacSystemFont,
+        "Segoe UI", Roboto, Oxygen, Ubuntu, Cantarell, "Open Sans",
+        "Helvetica Neue", sans-serif;
+      margin: 0;
+      padding: 1rem;
+      background: #f7f7f7;
+      color: #333;
+    }
+    h1 {
+      text-align: center;
+      margin-top: 0;
+    }
+    form {
+      max-width: 600px;
+      margin: 0 auto;
+      padding: 1rem;
+      background: #fff;
+      border-radius: 8px;
+      box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+    }
+    fieldset {
+      border: none;
+      margin-bottom: 1rem;
+      padding: 0;
+    }
+    legend {
+      font-weight: bold;
+      margin-bottom: 0.5rem;
+    }
+    label {
+      display: flex;
+      flex-direction: column;
+      margin-bottom: 0.75rem;
+    }
+    input[type=number] {
+      padding: 0.3rem;
+      font-size: 1rem;
+      border: 1px solid #ccc;
+      border-radius: 4px;
+      width: 100%;
+      box-sizing: border-box;
+    }
+    button[type=submit] {
+      display: block;
+      margin: 0.5rem auto 0;
+      padding: 0.6rem 1.5rem;
+      font-size: 1rem;
+      background: #007bff;
+      color: #fff;
+      border: none;
+      border-radius: 4px;
+      cursor: pointer;
+    }
+    button[type=submit]:hover {
+      background: #0056b3;
+    }
+    #chart-container {
+      max-width: 700px;
+      margin: 1rem auto;
+      background: #fff;
+      border-radius: 8px;
+      padding: 0.5rem;
+      box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+    }
+    #results {
+      max-width: 700px;
+      margin: 1rem auto;
+      background: #fff;
+      border-radius: 8px;
+      padding: 1rem;
+      box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+      overflow-x: auto;
+    }
+    #results table {
+      width: 100%;
+      border-collapse: collapse;
+    }
+    #results th,
+    #results td {
+      border: 1px solid #ddd;
+      padding: 0.5rem;
+      text-align: center;
+    }
+    #results th {
+      background: #f0f0f0;
+    }
+    .note {
+      font-size: 0.9rem;
+      color: #666;
+      margin-bottom: 0.5rem;
+    }
+    .cross-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+      gap: 0.5rem;
+    }
+    .cross-grid label {
+      font-size: 0.9rem;
+    }
+  </style>
+</head>
+<body>
+  <h1>Dog Crossbreeding Simulation</h1>
+  <p style="max-width:700px;margin:0 auto 1rem;text-align:center;">
+    Explore how occasional outcrosses can reduce inbreeding in a pedigree.
+    Adjust the parameters below and click <strong>Run&nbsp;Simulation</strong>
+    to generate a new set of results.
+  </p>
+  <form id="simulation-form">
+    <fieldset>
+      <legend>Population settings</legend>
+      <label>
+        Population size (founder generation):
+        <input type="number" id="popSize" min="2" max="200" value="20" required>
+      </label>
+      <label>
+        Number of generations to simulate:
+        <input type="number" id="nGenerations" min="1" max="20" value="5" required>
+      </label>
+      <label>
+        Litters per generation:
+        <input type="number" id="littersPerGen" min="1" max="200" value="20" required>
+      </label>
+    </fieldset>
+    <fieldset id="cross-litter-section">
+      <legend>Cross litters per generation</legend>
+      <p class="note">
+        For each generation below, specify how many litters should be produced by crossing
+        to an unrelated donor. Enter 0 for generations without outcrossing.
+      </p>
+      <div id="cross-litter-inputs" class="cross-grid"></div>
+    </fieldset>
+    <button type="submit">Run&nbsp;Simulation</button>
+  </form>
+  <section id="output" aria-live="polite">
+    <h2 style="text-align:center;">Simulation Results</h2>
+    <div id="chart-container">
+      <canvas id="inbreeding-chart" width="600" height="400"
+              aria-label="Inbreeding chart" role="img"></canvas>
+    </div>
+    <div id="results"></div>
+  </section>
+  <script>
+  (function () {
+    'use strict';
+    // Helper functions
+    function randInt(max) {
+      return Math.floor(Math.random() * max);
+    }
+    function randomChoice(arr) {
+      return arr[randInt(arr.length)];
+    }
+    function randomPair(arr) {
+      if (arr.length === 0) throw new Error('Cannot pick from empty array');
+      if (arr.length === 1) return [arr[0], arr[0]];
+      const i = randInt(arr.length);
+      let j = randInt(arr.length - 1);
+      if (j >= i) j += 1;
+      return [arr[i], arr[j]];
+    }
+    // Pedigree simulator class
+    class PedigreeSim {
+      constructor() {
+        this.individuals = [];
+        this.A = [];
+      }
+      addFounder(gen) {
+        const id = this.individuals.length;
+        const row = new Array(id + 1).fill(0);
+        row[id] = 1;
+        this.A.push(row);
+        const indiv = { id, generation: gen, sire: null, dam: null, F: 0 };
+        this.individuals.push(indiv);
+        return indiv;
+      }
+      addOffspring(sireId, damId, gen) {
+        const id = this.individuals.length;
+        const row = new Array(id + 1).fill(0);
+        for (let j = 0; j < id; j++) {
+          let val = 0;
+          if (sireId !== null) {
+            val += 0.5 * (j <= sireId ? this.A[sireId][j] : this.A[j][sireId]);
+          }
+          if (damId !== null) {
+            val += 0.5 * (j <= damId ? this.A[damId][j] : this.A[j][damId]);
+          }
+          row[j] = val;
+        }
+        let diag;
+        if (sireId === null || damId === null) {
+          diag = 1;
+        } else {
+          const r_sd = (sireId <= damId ? this.A[damId][sireId] : this.A[sireId][damId]);
+          diag = 1 + 0.5 * r_sd;
+        }
+        row[id] = diag;
+        this.A.push(row);
+        const indiv = { id, generation: gen, sire: sireId, dam: damId, F: diag - 1 };
+        this.individuals.push(indiv);
+        return indiv;
+      }
+      getGeneration(gen) {
+        return this.individuals.filter((ind) => ind.generation === gen);
+      }
+    }
+    // Run the simulation and compute stats
+    function runSimulation(popSize, nGen, littersPerGen, crossLitters) {
+      const sim = new PedigreeSim();
+      for (let i = 0; i < popSize; i++) sim.addFounder(0);
+      for (let g = 1; g <= nGen; g++) {
+        const prevGen = sim.getGeneration(g - 1);
+        const males = [];
+        const females = [];
+        for (const ind of prevGen) {
+          (Math.random() < 0.5 ? males : females).push(ind);
+        }
+        if (males.length === 0) males.push(randomChoice(females));
+        if (females.length === 0) females.push(randomChoice(males));
+        const nCross = crossLitters[g - 1] || 0;
+        for (let k = 0; k < nCross; k++) {
+          const dam = randomChoice(females);
+          sim.addOffspring(null, dam.id, g);
+        }
+        const nRegular = littersPerGen - nCross;
+        for (let k = 0; k < nRegular; k++) {
+          const [sire] = randomPair(males);
+          const [dam] = randomPair(females);
+          sim.addOffspring(sire.id, dam.id, g);
+        }
+      }
+      const generationStats = [];
+      for (let g = 0; g <= nGen; g++) {
+        const inds = sim.getGeneration(g);
+        const Fs = inds.map((ind) => ind.F);
+        const mean = Fs.reduce((a,b) => a + b, 0) / Fs.length;
+        const min = Math.min(...Fs);
+        const max = Math.max(...Fs);
+        generationStats.push({ mean, min, max });
+      }
+      return generationStats;
+    }
+    // Draw the line chart using Canvas
+    function drawChart(meanFList) {
+      const canvas = document.getElementById('inbreeding-chart');
+      const ctx = canvas.getContext('2d');
+      const width = canvas.width;
+      const height = canvas.height;
+      ctx.clearRect(0, 0, width, height);
+      const marginLeft = 40;
+      const marginRight = 20;
+      const marginTop = 30;
+      const marginBottom = 40;
+      const plotWidth = width - marginLeft - marginRight;
+      const plotHeight = height - marginTop - marginBottom;
+      const maxVal = Math.max(0.25, Math.max(...meanFList) * 1.1);
+      const nPoints = meanFList.length;
+      // axes
+      ctx.strokeStyle = '#333';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(marginLeft, marginTop);
+      ctx.lineTo(marginLeft, height - marginBottom);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(marginLeft, height - marginBottom);
+      ctx.lineTo(width - marginRight, height - marginBottom);
+      ctx.stroke();
+      // y-axis ticks
+      ctx.fillStyle = '#333';
+      ctx.font = '12px sans-serif';
+      const nYTicks = 5;
+      for (let i = 0; i <= nYTicks; i++) {
+        const yVal = (maxVal / nYTicks) * i;
+        const yPos = height - marginBottom - (plotHeight * (yVal / maxVal));
+        ctx.beginPath();
+        ctx.moveTo(marginLeft - 5, yPos);
+        ctx.lineTo(marginLeft, yPos);
+        ctx.stroke();
+        ctx.textAlign = 'right';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(yVal.toFixed(2), marginLeft - 7, yPos);
+      }
+      // x-axis ticks
+      for (let i = 0; i < nPoints; i++) {
+        const xPos = marginLeft + (plotWidth * i / (nPoints - 1));
+        ctx.beginPath();
+        ctx.moveTo(xPos, height - marginBottom);
+        ctx.lineTo(xPos, height - marginBottom + 5);
+        ctx.stroke();
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'top';
+        ctx.fillText(String(i), xPos, height - marginBottom + 8);
+      }
+      // line
+      ctx.strokeStyle = '#007bff';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      for (let i = 0; i < nPoints; i++) {
+        const xPos = marginLeft + (plotWidth * i / (nPoints - 1));
+        const yVal = meanFList[i];
+        const yPos = height - marginBottom - (plotHeight * (yVal / maxVal));
+        if (i === 0) {
+          ctx.moveTo(xPos, yPos);
+        } else {
+          ctx.lineTo(xPos, yPos);
+        }
+      }
+      ctx.stroke();
+      // points
+      ctx.fillStyle = '#007bff';
+      for (let i = 0; i < nPoints; i++) {
+        const xPos = marginLeft + (plotWidth * i / (nPoints - 1));
+        const yPos = height - marginBottom - (plotHeight * (meanFList[i] / maxVal));
+        ctx.beginPath();
+        ctx.arc(xPos, yPos, 3, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      // title
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'top';
+      ctx.fillStyle = '#333';
+      ctx.font = '14px sans-serif';
+      ctx.fillText('Average inbreeding by generation', width / 2, 5);
+    }
+    // Display a results table
+    function displayResults(generationStats) {
+      const resultsDiv = document.getElementById('results');
+      let html = '<table><thead><tr><th>Generation</th><th>Mean F</th><th>Min F</th><th>Max F</th></tr></thead><tbody>';
+      generationStats.forEach((stats, idx) => {
+        html += `<tr><td>${idx}</td><td>${stats.mean.toFixed(4)}</td><td>${stats.min.toFixed(4)}</td><td>${stats.max.toFixed(4)}</td></tr>`;
+      });
+      html += '</tbody></table>';
+      resultsDiv.innerHTML = html;
+    }
+    // Create or update the cross‑litter inputs
+    function updateCrossLitterInputs() {
+      const nGens = parseInt(document.getElementById('nGenerations').value);
+      const littersPerGen = parseInt(document.getElementById('littersPerGen').value);
+      const container = document.getElementById('cross-litter-inputs');
+      container.innerHTML = '';
+      for (let g = 1; g <= nGens; g++) {
+        const lbl = document.createElement('label');
+        lbl.textContent = `Generation ${g} outcrosses:`;
+        const inp = document.createElement('input');
+        inp.type = 'number';
+        inp.min = '0';
+        inp.max = String(littersPerGen);
+        inp.value = '0';
+        inp.id = `cross-${g}`;
+        lbl.appendChild(inp);
+        container.appendChild(lbl);
+      }
+    }
+    // Immediately set up cross‑litter inputs and change listeners
+    updateCrossLitterInputs();
+    const nGenInput = document.getElementById('nGenerations');
+    const littersInput = document.getElementById('littersPerGen');
+    if (nGenInput && littersInput) {
+      nGenInput.addEventListener('change', updateCrossLitterInputs);
+      littersInput.addEventListener('change', updateCrossLitterInputs);
+    }
+    // Handle form submission
+    document.getElementById('simulation-form').addEventListener('submit', (ev) => {
+      ev.preventDefault();
+      const popSize = parseInt(document.getElementById('popSize').value);
+      const nGens = parseInt(nGenInput.value);
+      const litters = parseInt(littersInput.value);
+      const crossLitters = [];
+      for (let g = 1; g <= nGens; g++) {
+        const val = parseInt(document.getElementById(`cross-${g}`).value);
+        crossLitters.push(isNaN(val) ? 0 : Math.max(0, Math.min(val, litters)));
+      }
+      const stats = runSimulation(popSize, nGens, litters, crossLitters);
+      const meanList = stats.map((s) => s.mean);
+      drawChart(meanList);
+      displayResults(stats);
+    });
+  })();
+  </script>
+</body>
+</html>
